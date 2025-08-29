@@ -1,4 +1,3 @@
-import re
 import json
 from playwright.sync_api import Playwright, sync_playwright
 
@@ -17,25 +16,31 @@ def random_day_of_month(year: int, month: int) -> int:
 def parse_tanggal(text: str) -> str:
     now = datetime.now()
 
-    if "bulan lalu" in text:
+    if "sebulan lalu" in text:
+        bulan = now.month - 1
+        year = now.year
+        day = random_day_of_month(year, bulan)
+        return datetime(year, bulan, day).strftime("%Y-%m-%d")
+
+    elif "bulan lalu" in text:
         bulan = int(re.findall(r"\d+", text)[0])
         result = now - timedelta(days=bulan*30)  # approx 30 hari/bulan
         return result.strftime("%Y-%m-%d")
     
-    if "setahun lalu" in text:
+    elif "setahun lalu" in text:
         year = now.year - 1
         month = random.randint(1, 12)
         day = random_day_of_month(year, month)
         return datetime(year, month, day).strftime("%Y-%m-%d")
 
-    if "tahun lalu" in text:
+    elif "tahun lalu" in text:
         tahun = int(re.findall(r"\d+", text)[0])
         year = now.year - tahun
         month = random.randint(1, 12)
         day = random_day_of_month(year, month)
         return datetime(year, month, day).strftime("%Y-%m-%d")
 
-    if "Diedit" in text:
+    elif "Diedit" in text:
         match = re.findall(r"\d+", text)
         tahun = 1 if "setahun" in text else int(match[0]) if match else 1
         year = now.year - tahun
@@ -47,6 +52,7 @@ def parse_tanggal(text: str) -> str:
 
 
 samples = [
+    "sebulan lalu",
     "9 bulan lalu",
     "setahun lalu",
     "3 tahun lalu",
@@ -63,8 +69,9 @@ def scrape_reviews(page):
     while True:
         page.mouse.wheel(0, 10000)
         page.wait_for_timeout(1000)
-        reviews = page.locator("div[data-review-id]")
+        reviews = page.locator(".jJc9Ad")
         count = reviews.count()
+        print(f'Total count: {count}')
         print(f"Last count: {last_count}")
         print(f"Found {count} reviews...")
         
@@ -73,7 +80,6 @@ def scrape_reviews(page):
         last_count = count
 
     hasil = []
-    ulasan_set = set()
     for i in range(reviews.count()):
         print(f"Processing review {i + 1} of {reviews.count()}...")
         review = reviews.nth(i)
@@ -100,15 +106,28 @@ def scrape_reviews(page):
                 comment = None 
         except Exception:
             comment = None
-        key = (nama, rating, tanggal, comment)
-        if key not in ulasan_set:
-            ulasan_set.add(key)
-            hasil.append({
-                "nama": nama,
-                "rating": rating,
-                "tanggal": parse_tanggal(tanggal),
-                "comment": comment
-            })
+        try:
+            url_images = []
+            if review.locator(".fontDisplayMedium.Tap5If").count() > 0:
+                review.locator(".fontDisplayMedium.Tap5If").click(timeout=1000)
+                image_elements = review.locator('.Tya61d')
+                count_image = image_elements.count()
+                for index in range(count_image):
+                    style = image_elements.nth(index).get_attribute("style")
+                    if style:
+                        match_style = re.search(r'url\(["\']?(.*?)["\']?\)', style)
+                        if match_style:
+                            url_image = match_style.group(1)
+                            url_images.append(url_image)
+        except Exception:
+            url_images = []
+        hasil.append({
+            "nama": nama,
+            "rating": rating,
+            "tanggal": parse_tanggal(tanggal),
+            "comment": comment,
+            "images": url_images
+        })
         print("hasil:", hasil[-1])
         print("-" * 20)
     return hasil
@@ -120,7 +139,6 @@ def run(playwright: Playwright) -> None:
     with open("list_url.json", "r") as f:
         urls = json.load(f)
         for url in urls:
-            url = "https://www.google.com/maps/place/PT+Ako+Media+Asia/@-6.1910148,106.7605589,17z/data=!3m1!4b1!4m6!3m5!1s0x2e69f71fa3759843:0x4890d97f026061dd!8m2!3d-6.1910148!4d106.7631338!16s%2Fg%2F11dd_q1syn?entry=ttu&g_ep=EgoyMDI1MDgxOS4wIKXMDSoASAFQAw%3D%3D"
             page.goto(url)
             page.wait_for_timeout(3000)
             try:
@@ -129,7 +147,7 @@ def run(playwright: Playwright) -> None:
             except Exception:
                 pass
             hasil = scrape_reviews(page)
-            with open("ulasan_ako_media_asia.json", "w", encoding="utf-8") as f:
+            with open("ulasan_lazy_motor.json", "w", encoding="utf-8") as f:
                 json.dump(hasil, f, ensure_ascii=False, indent=2)
             print(f"Scraped {len(hasil)} reviews.")
     context.close()
