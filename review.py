@@ -1,9 +1,29 @@
 import json
+
+from confluent_kafka import Consumer, KafkaException, Producer
 from playwright.sync_api import Playwright, sync_playwright
 
 from datetime import datetime, timedelta
 import random
 import re
+
+conf = {
+    'bootstrap.servers': '100.121.74.2:9092',  # broker(s)
+    'group.id': 'review-1',
+    'auto.offset.reset': 'earliest'         # 'earliest' or 'latest'
+}
+
+consumer = Consumer(conf)
+
+consumer.subscribe(['gmaps.url'])
+
+conf = {
+    'bootstrap.servers': '100.121.74.2:9092',
+    'compression.type': 'gzip'
+}
+
+producer = Producer(conf)
+
 
 def random_day_of_month(year: int, month: int) -> int:
     if month == 12:
@@ -133,25 +153,40 @@ def scrape_reviews(page):
     return hasil
 
 def run(playwright: Playwright) -> None:
-    browser = playwright.chromium.launch(headless=False)
+    browser = playwright.chromium.launch(headless=True)
     context = browser.new_context()
     page = context.new_page()
-    with open("list_url.json", "r") as f:
-        urls = json.load(f)
-        for url in urls:
-            page.goto(url)
-            page.wait_for_timeout(3000)
-            try:
-                page.get_by_role("button", name=re.compile("Ulasan lainnya")).click()
-                page.wait_for_timeout(2000)
-            except Exception:
-                pass
-            hasil = scrape_reviews(page)
-            with open("ulasan_lazy_motor.json", "w", encoding="utf-8") as f:
-                json.dump(hasil, f, ensure_ascii=False, indent=2)
-            print(f"Scraped {len(hasil)} reviews.")
-    context.close()
-    browser.close()
+    try:
+        while True:
+            msg = consumer.poll(timeout=1.0)
+            if msg is None:
+                continue
+            if msg.error():
+                # handle error
+                raise KafkaException(msg.error())
+            else:
+                value = msg.value().decode('utf-8')
+                json_value = json.loads(value)
+                page.goto(json_value.get('url'))
+                page.wait_for_timeout(3000)
+                try:
+                    page.get_by_role("button", name=re.compile("Ulasan lainnya")).click()
+                    page.wait_for_timeout(2000)
+                except Exception:
+                    pass
+                hasil = scrape_reviews(page)
+                for has in hasil:
+                    has['url'] = json_value.get('url')
+                    has['label'] = json_value.get('label')
+                    producer.produce('gmaps.review', key=has['nama'], value=json.dumps(has))
+                    producer.poll()
+    except KeyboardInterrupt:
+        print("Stopping consumer...")
+    finally:
+        # Close down consumer cleanly
+        consumer.close()
+        context.close()
+        browser.close()
 
 with sync_playwright() as playwright:
     run(playwright)
